@@ -1,8 +1,10 @@
-import { lstat, readFile, stat } from 'node:fs/promises';
+import { isUtf8 } from 'node:buffer';
+import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 
 import { narrate, saveAudio } from '../index.ts';
+import type { NarrationResult } from '../index.ts';
 import { GeminiError } from '../providers/gemini/gemini-error.ts';
 import { resolveSpeechOptions } from '../providers/gemini/resolve-speech-options.ts';
 import { CliError, hasErrorCode } from './cli-error.ts';
@@ -16,12 +18,29 @@ interface CliOutcome {
   exitCode: 0 | 1 | 2;
 }
 
+function validateTranscriptPath(filePath: string): void {
+  if (!['.txt', '.md'].includes(extname(filePath).toLowerCase())) {
+    throw new CliError('INVALID_INPUT', 'Input must have a .txt or .md extension.', 2);
+  }
+}
+
 async function readTranscript(filePath: string): Promise<string> {
+  validateTranscriptPath(filePath);
   try {
-    if (!(await stat(filePath)).isFile()) {
+    const resolvedPath = await realpath(filePath);
+    validateTranscriptPath(resolvedPath);
+    if (!(await stat(resolvedPath)).isFile()) {
       throw new CliError('INVALID_INPUT', 'Input must be a regular text file.', 2);
     }
-    const text = await readFile(filePath, 'utf8');
+    const buffer = await readFile(resolvedPath);
+    if (buffer.includes(0) || !isUtf8(buffer)) {
+      throw new CliError(
+        'INVALID_INPUT',
+        'Input must contain valid UTF-8 text without null bytes.',
+        2,
+      );
+    }
+    const text = buffer.toString('utf8');
     if (!text.trim()) {
       throw new CliError('INVALID_INPUT', 'Input script must not be empty.', 2);
     }
@@ -72,11 +91,15 @@ export async function runCli(
   cwd: string = process.cwd(),
 ): Promise<CliOutcome> {
   const json = args.includes('--json');
+  let providerRequestPerformed: boolean | null = false;
+  let completedResult: NarrationResult | undefined;
   try {
     const parsed = parseArguments(args);
     if (parsed.kind === 'help') {
       return {
-        stdout: json ? `${JSON.stringify({ success: true, help: helpText })}\n` : helpText,
+        stdout: json
+          ? `${JSON.stringify({ success: true, providerRequestPerformed: false, generationCompleted: false, help: helpText })}\n`
+          : helpText,
         stderr: '',
         exitCode: 0,
       };
@@ -86,7 +109,9 @@ export async function runCli(
         await readFile(new URL('../../package.json', import.meta.url), 'utf8'),
       );
       return {
-        stdout: json ? `${JSON.stringify({ success: true, version })}\n` : `${version}\n`,
+        stdout: json
+          ? `${JSON.stringify({ success: true, providerRequestPerformed: false, generationCompleted: false, version })}\n`
+          : `${version}\n`,
         stderr: '',
         exitCode: 0,
       };
@@ -107,12 +132,12 @@ export async function runCli(
     const extension = extname(parsed.input);
     const output =
       parsed.output ?? `${parsed.input.slice(0, parsed.input.length - extension.length)}.wav`;
-    if (extname(output).toLowerCase() !== '.wav') {
-      throw new CliError('INVALID_OUTPUT', 'Output must have a .wav extension.', 2);
-    }
     const outputPath = resolve(cwd, output);
     if (inputPath === outputPath) {
       throw new CliError('INPUT_OUTPUT_CONFLICT', 'Input and output must be different files.', 2);
+    }
+    if (extname(output).toLowerCase() !== '.wav') {
+      throw new CliError('INVALID_OUTPUT', 'Output must have a .wav extension.', 2);
     }
     await checkDestination(outputPath);
 
@@ -127,11 +152,16 @@ export async function runCli(
       input: parsed.input,
       output,
       providerRequestPerformed: false,
+      generationCompleted: false,
     };
 
     if (!parsed.dryRun) {
       const apiKey = await readCredential(environment, cwd);
+      // The public API does not expose whether transport started before a failure.
+      providerRequestPerformed = null;
       const result = await narrate({ ...settings, apiKey });
+      providerRequestPerformed = true;
+      completedResult = result;
       try {
         await saveAudio(outputPath, result.audio.buffer);
       } catch (error) {
@@ -145,6 +175,7 @@ export async function runCli(
         throw new CliError('OUTPUT_WRITE_FAILED', 'Unable to save the generated audio.', 1);
       }
       report.providerRequestPerformed = true;
+      report.generationCompleted = true;
       report.audio = {
         mimeType: result.audio.mimeType,
         size: result.audio.size,
@@ -156,6 +187,10 @@ export async function runCli(
 
     return { stdout: formatReport(report, json), stderr: '', exitCode: 0 };
   } catch (error) {
+    if (error instanceof GeminiError) {
+      providerRequestPerformed = true;
+    }
+    const generationCompleted = completedResult !== undefined;
     const detail =
       error instanceof GeminiError
         ? { code: error.code, message: error.message, status: error.status }
@@ -163,8 +198,23 @@ export async function runCli(
           ? { code: error.code, message: error.message }
           : { code: 'EXECUTION_FAILED', message: 'Narration failed.' };
     return {
-      stdout: json ? `${JSON.stringify({ success: false, error: detail })}\n` : '',
-      stderr: json ? '' : `Error [${detail.code}]: ${detail.message}\n`,
+      stdout: json
+        ? `${JSON.stringify({
+            success: false,
+            providerRequestPerformed,
+            generationCompleted,
+            ...(completedResult === undefined
+              ? {}
+              : {
+                  usage: completedResult.usage,
+                  processingTimeMs: completedResult.metadata.processingTimeMs,
+                }),
+            error: detail,
+          })}\n`
+        : '',
+      stderr: json
+        ? ''
+        : `${generationCompleted ? 'Narration was generated but could not be saved.\n' : ''}Error [${detail.code}]: ${detail.message}\n`,
       exitCode: error instanceof CliError ? error.exitCode : 1,
     };
   }

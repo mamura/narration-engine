@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { describe, it } from 'node:test';
 import type { TestContext } from 'node:test';
 
@@ -59,7 +62,212 @@ async function setup(t: TestContext, input = 'script.txt') {
 }
 
 describe('runCli', () => {
-  for (const input of ['script.txt', 'video-01.md', 'script']) {
+  for (const symlinkInput of [false, true]) {
+    it(`should reject unauthorized paths before reading any content with symlinkInput=${symlinkInput}`, async (t) => {
+      const context = await setup(t);
+      await writeFile(join(context.cwd, '.env'), 'FICTITIOUS_SECRET=do-not-read');
+      const input = symlinkInput ? 'alias.txt' : '.env';
+      if (symlinkInput) {
+        await symlink(join(context.cwd, '.env'), join(context.cwd, input));
+      }
+      const read = t.mock.method(fs, 'readFile');
+      syncBuiltinESMExports();
+      t.after(() => {
+        read.mock.restore();
+        syncBuiltinESMExports();
+      });
+
+      const outcome = await context.run([input, '--json'], { GEMINI_API_KEY: fakeKey });
+
+      assert.equal(outcome.exitCode, 2);
+      assert.equal(read.mock.callCount(), 0);
+      assert.equal(context.transport.mock.callCount(), 0);
+    });
+  }
+
+  for (const dryRun of [false, true]) {
+    for (const input of ['.env', 'settings.json', 'script', 'private.pem', 'audio.wav']) {
+      it(`should reject an unauthorized input ${input} with dryRun=${dryRun}`, async (t) => {
+        const context = await setup(t, input);
+        const privateContent = 'FICTITIOUS_SECRET=never-send-this-content';
+        await writeFile(join(context.cwd, input), privateContent);
+        context.respond();
+
+        const outcome = await context.run([input, '--json', ...(dryRun ? ['--dry-run'] : [])], {
+          GEMINI_API_KEY: fakeKey,
+        });
+
+        assert.equal(outcome.exitCode, 2);
+        assert.equal(outcome.stderr, '');
+        assert.partialDeepStrictEqual(JSON.parse(outcome.stdout), {
+          success: false,
+          providerRequestPerformed: false,
+          generationCompleted: false,
+          error: { code: 'INVALID_INPUT' },
+        });
+        assert.ok(!outcome.stdout.includes(privateContent));
+        assert.equal(context.transport.mock.callCount(), 0);
+        assert.deepEqual(await readdir(context.cwd), [input]);
+      });
+    }
+  }
+
+  for (const dryRun of [false, true]) {
+    for (const [link, target] of [
+      ['script.txt', '.env'],
+      ['script.md', 'settings.json'],
+      ['script.txt', 'private'],
+      ['settings.json', 'target.txt'],
+    ] as const) {
+      it(`should reject a symlink ${link} to ${target} with dryRun=${dryRun}`, async (t) => {
+        const context = await setup(t);
+        const privateContent = 'Fictitious confidential file contents.';
+        await writeFile(join(context.cwd, target), privateContent);
+        if (link === context.input) {
+          await rm(join(context.cwd, link));
+        }
+        await symlink(join(context.cwd, target), join(context.cwd, link));
+        context.respond();
+
+        const outcome = await context.run([link, '--json', ...(dryRun ? ['--dry-run'] : [])], {
+          GEMINI_API_KEY: fakeKey,
+        });
+
+        assert.equal(outcome.exitCode, 2);
+        assert.partialDeepStrictEqual(JSON.parse(outcome.stdout), {
+          providerRequestPerformed: false,
+          generationCompleted: false,
+          error: { code: 'INVALID_INPUT' },
+        });
+        assert.equal(context.transport.mock.callCount(), 0);
+        assert.ok(!outcome.stdout.includes(privateContent));
+      });
+    }
+  }
+
+  it('should accept symlinks when both paths have allowed extensions', async (t) => {
+    const context = await setup(t, 'target.MD');
+    await symlink(join(context.cwd, context.input), join(context.cwd, 'script.TXT'));
+
+    const outcome = await context.run(['script.TXT', '--dry-run', '--json']);
+
+    assert.equal(outcome.exitCode, 0);
+    assert.equal(context.transport.mock.callCount(), 0);
+  });
+
+  it('should reject a directory even when its name has an allowed extension', async (t) => {
+    const context = await setup(t);
+    await mkdir(join(context.cwd, 'directory.txt'));
+
+    const outcome = await context.run(['directory.txt', '--json']);
+
+    assert.equal(outcome.exitCode, 2);
+    assert.partialDeepStrictEqual(JSON.parse(outcome.stdout), { error: { code: 'INVALID_INPUT' } });
+    assert.equal(context.transport.mock.callCount(), 0);
+  });
+
+  for (const dryRun of [false, true]) {
+    for (const [name, bytes] of [
+      ['null bytes', Buffer.from('Private\0text')],
+      ['invalid UTF-8', Buffer.from([0xc3, 0x28])],
+      ['truncated UTF-8', Buffer.from([0xf0, 0x9f, 0x8e])],
+    ] as const) {
+      it(`should reject ${name} with dryRun=${dryRun}`, async (t) => {
+        const context = await setup(t);
+        await writeFile(join(context.cwd, context.input), bytes);
+
+        const outcome = await context.run(
+          [context.input, '--json', ...(dryRun ? ['--dry-run'] : [])],
+          {
+            GEMINI_API_KEY: fakeKey,
+          },
+        );
+
+        assert.equal(outcome.exitCode, 2);
+        assert.partialDeepStrictEqual(JSON.parse(outcome.stdout), {
+          providerRequestPerformed: false,
+          generationCompleted: false,
+          error: { code: 'INVALID_INPUT' },
+        });
+        assert.equal(context.transport.mock.callCount(), 0);
+        assert.ok(!outcome.stdout.includes('Private'));
+      });
+    }
+  }
+
+  it('should preserve valid Brazilian Portuguese, emojis and internal paragraphs', async (t) => {
+    const context = await setup(t);
+    const unicodeText = 'Olá, coração! 🎙️\n\nNarração em português: ação e emoção. 😊';
+    await writeFile(join(context.cwd, context.input), unicodeText);
+    context.respond();
+
+    const outcome = await context.run([context.input, '--json'], { GEMINI_API_KEY: fakeKey });
+
+    assert.equal(outcome.exitCode, 0);
+    const call = context.transport.mock.calls[0];
+    assert.ok(call);
+    assert.partialDeepStrictEqual(JSON.parse(String(call.arguments[1]?.body)), {
+      contents: [{ role: 'user', parts: [{ text: `## Transcript:\n${unicodeText}` }] }],
+    });
+    assert.ok(!outcome.stdout.includes(unicodeText));
+  });
+
+  for (const json of [false, true]) {
+    for (const missingUsage of [false, true]) {
+      it(`should retain completed generation after persistence failure with json=${json} and missingUsage=${missingUsage}`, async (t) => {
+        const context = await setup(t);
+        const clock = t.mock.method(performance, 'now', () => 100.125);
+        clock.mock.mockImplementationOnce(() => 102.875, 1);
+        t.after(() => clock.mock.restore());
+        context.transport.mock.mockImplementation(async () => {
+          await writeFile(join(context.cwd, 'script.wav'), 'Concurrent contents.');
+          return new Response(
+            JSON.stringify(
+              missingUsage ? { candidates: providerResponse().candidates } : providerResponse(),
+            ),
+          );
+        });
+
+        const outcome = await context.run([context.input, ...(json ? ['--json'] : [])], {
+          GEMINI_API_KEY: fakeKey,
+        });
+
+        assert.equal(outcome.exitCode, 1);
+        assert.equal(context.transport.mock.callCount(), 1);
+        if (json) {
+          assert.equal(outcome.stderr, '');
+          assert.deepEqual(JSON.parse(outcome.stdout), {
+            success: false,
+            providerRequestPerformed: true,
+            generationCompleted: true,
+            usage: missingUsage
+              ? { inputTokens: null, outputTokens: null, totalTokens: null }
+              : { inputTokens: 0, outputTokens: 10, totalTokens: 10 },
+            processingTimeMs: 2.75,
+            error: {
+              code: 'OUTPUT_EXISTS',
+              message: 'Output already exists. Choose another destination.',
+            },
+          });
+        } else {
+          assert.equal(outcome.stdout, '');
+          assert.match(
+            outcome.stderr,
+            /^Narration was generated but could not be saved\.\nError \[OUTPUT_EXISTS\]:/,
+          );
+        }
+        for (const secret of [fakeKey, '"buffer"', '"data"', 'First paragraph.']) {
+          assert.ok(!(outcome.stdout + outcome.stderr).includes(secret));
+        }
+        assert.equal(
+          await readFile(join(context.cwd, 'script.wav'), 'utf8'),
+          'Concurrent contents.',
+        );
+      });
+    }
+  }
+
+  for (const input of ['script.txt', 'video-01.md', 'script.TXT', 'script.MD']) {
     it(`should resolve default settings and an automatic destination for ${input}`, async (t) => {
       const context = await setup(t, input);
       const outcome = await context.run([input, '--dry-run', '--json']);
@@ -76,6 +284,7 @@ describe('runCli', () => {
         input,
         output: `${input.split('.')[0]}.wav`,
         providerRequestPerformed: false,
+        generationCompleted: false,
       });
       assert.equal(context.transport.mock.callCount(), 0);
       assert.deepEqual(await readdir(context.cwd), [input]);
@@ -161,7 +370,7 @@ describe('runCli', () => {
     ['unknown argument', ['script.txt', '--unknown'], 'INVALID_ARGUMENTS', 2],
     ['missing file', ['missing.txt'], 'INPUT_NOT_FOUND', 2],
     ['directory input', ['.'], 'INVALID_INPUT', 2],
-    ['non-directory input parent', ['script.txt/child'], 'INPUT_NOT_FOUND', 2],
+    ['non-directory input parent', ['script.txt/child.txt'], 'INPUT_NOT_FOUND', 2],
     ['invalid output extension', ['script.txt', '-o', 'audio.mp3'], 'INVALID_OUTPUT', 2],
     ['empty output', ['script.txt', '--output='], 'INVALID_OUTPUT', 2],
     ['out-of-range temperature', ['script.txt', '--temperature=3'], 'INVALID_ARGUMENTS', 2],
@@ -169,7 +378,7 @@ describe('runCli', () => {
     ['overflowing temperature', ['script.txt', '--temperature=1e999'], 'INVALID_ARGUMENTS', 2],
     ['blank model', ['script.txt', '--model= '], 'INVALID_ARGUMENTS', 2],
     ['blank voice', ['script.txt', '--voice= '], 'INVALID_ARGUMENTS', 2],
-    ['unreadable input path', ['a'.repeat(300)], 'INPUT_READ_FAILED', 1],
+    ['unreadable input path', [`${'a'.repeat(300)}.txt`], 'INPUT_READ_FAILED', 1],
     [
       'uninspectable output path',
       ['script.txt', '-o', `${'a'.repeat(300)}.wav`],
@@ -191,6 +400,8 @@ describe('runCli', () => {
       assert.equal(outcome.stderr, '');
       assert.partialDeepStrictEqual(JSON.parse(outcome.stdout), {
         success: false,
+        providerRequestPerformed: false,
+        generationCompleted: false,
         error: { code },
       });
       assert.equal(context.transport.mock.callCount(), 0);
@@ -211,8 +422,8 @@ describe('runCli', () => {
   }
 
   it('should reject input and output paths resolving to the same file', async (t) => {
-    const context = await setup(t, 'script.wav');
-    const outcome = await context.run(['script.wav', '-o', './script.wav', '--json']);
+    const context = await setup(t);
+    const outcome = await context.run([context.input, '-o', './script.txt', '--json']);
     assert.equal(outcome.exitCode, 2);
     assert.partialDeepStrictEqual(JSON.parse(outcome.stdout), {
       error: { code: 'INPUT_OUTPUT_CONFLICT' },
@@ -324,6 +535,7 @@ describe('runCli', () => {
       temperature: 0,
       output: 'audio/custom.wav',
       providerRequestPerformed: true,
+      generationCompleted: true,
       audio: {
         mimeType: 'audio/wav',
         size: 46,
@@ -418,6 +630,8 @@ describe('runCli', () => {
         assert.equal(outcome.stderr, '');
         assert.deepEqual(JSON.parse(outcome.stdout), {
           success: false,
+          providerRequestPerformed: true,
+          generationCompleted: false,
           error: {
             code: 'RATE_LIMIT_EXCEEDED',
             message: 'Gemini usage limit exceeded.',
@@ -439,6 +653,8 @@ describe('runCli', () => {
     assert.equal(outcome.exitCode, 1);
     assert.deepEqual(JSON.parse(outcome.stdout), {
       success: false,
+      providerRequestPerformed: null,
+      generationCompleted: false,
       error: { code: 'EXECUTION_FAILED', message: 'Narration failed.' },
     });
   });
@@ -484,6 +700,8 @@ describe('runCli', () => {
 
   it('should report filesystem write failures without leaking internal errors', async (t) => {
     const context = await setup(t);
+    const clock = t.mock.method(performance, 'now', () => 100);
+    t.after(() => clock.mock.restore());
     context.transport.mock.mockImplementation(async () => {
       await writeFile(join(context.cwd, 'blocked'), 'Blocking parent file.');
       return new Response(JSON.stringify(providerResponse()));
@@ -493,6 +711,11 @@ describe('runCli', () => {
     });
     assert.equal(outcome.exitCode, 1);
     assert.partialDeepStrictEqual(JSON.parse(outcome.stdout), {
+      success: false,
+      providerRequestPerformed: true,
+      generationCompleted: true,
+      usage: { inputTokens: 0, outputTokens: 10, totalTokens: 10 },
+      processingTimeMs: 0,
       error: { code: 'OUTPUT_WRITE_FAILED' },
     });
   });

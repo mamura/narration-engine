@@ -2,7 +2,8 @@ import type { NarrationResult } from '../index.ts';
 
 export const helpText = `Usage: npm run narrate -- <input> [options]
 
-Generate WAV narration from a UTF-8 text script.
+Generate WAV narration from a UTF-8 .txt or .md script (case-insensitive extensions).
+Both the input path and its resolved target must use an accepted extension.
 
 Options:
   --output, -o <path>          WAV destination (default: input path with .wav extension)
@@ -36,6 +37,7 @@ export interface ExecutionReport {
   input: string;
   output: string;
   providerRequestPerformed: boolean;
+  generationCompleted: boolean;
   audio?: Omit<NarrationResult['audio'], 'buffer' | 'info'> & NarrationResult['audio']['info'];
   usage?: NarrationResult['usage'];
   processingTimeMs?: number;

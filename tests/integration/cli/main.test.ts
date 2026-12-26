@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, open, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import {
+  appendFile,
+  mkdtemp,
+  open,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, it } from 'node:test';
@@ -95,6 +104,7 @@ describe('CLI entry point', () => {
     assert.match(result.stdout, /Usage: npm run narrate -- <input>/);
     assert.match(result.stdout, /--dry-run/);
     assert.match(result.stdout, /Examples:/);
+    assert.match(result.stdout, /\.txt or \.md/);
   });
 
   it('should print the real package version without credentials', async (t) => {
@@ -124,6 +134,7 @@ describe('CLI entry point', () => {
       input: 'hello-world.txt',
       output: 'hello-world.wav',
       providerRequestPerformed: false,
+      generationCompleted: false,
     });
     assert.deepEqual(await readdir(context.cwd), [
       'hello-world.txt',
@@ -160,8 +171,66 @@ describe('CLI entry point', () => {
     assert.equal(result.stderr, '');
     assert.partialDeepStrictEqual(JSON.parse(result.stdout), {
       success: false,
+      providerRequestPerformed: false,
+      generationCompleted: false,
       error: { code: 'MISSING_CREDENTIAL' },
     });
+  });
+
+  it('should reject a script symlink to a fictitious credential file during dry run', async (t) => {
+    const context = await setup(t);
+    await writeFile(join(context.cwd, '.env'), 'FICTITIOUS_SECRET=never-send-this');
+    await symlink(join(context.cwd, '.env'), join(context.cwd, 'unsafe.md'));
+
+    const result = await context.execute(['unsafe.md', '--dry-run', '--json']);
+
+    assert.equal(result.status, 2);
+    assert.equal(result.stderr, '');
+    assert.partialDeepStrictEqual(JSON.parse(result.stdout), {
+      success: false,
+      providerRequestPerformed: false,
+      generationCompleted: false,
+      error: { code: 'INVALID_INPUT' },
+    });
+    assert.ok(!result.stdout.includes('FICTITIOUS_SECRET'));
+  });
+
+  it('should report completed generation and retain metrics when exclusive creation fails', async (t) => {
+    const context = await setup(t, true);
+    await appendFile(
+      join(context.cwd, 'transport.mjs'),
+      `
+import { writeFile } from 'node:fs/promises';
+const generate = globalThis.fetch;
+globalThis.fetch = async (...args) => {
+  await writeFile('hello-world.wav', 'Concurrent file contents.');
+  return generate(...args);
+};
+`,
+    );
+
+    const result = await context.execute(['hello-world.txt', '--json'], {
+      GEMINI_API_KEY: 'test-entry-api-key',
+    });
+
+    assert.equal(result.status, 1);
+    assert.equal(result.stderr, '');
+    const report = JSON.parse(result.stdout);
+    assert.partialDeepStrictEqual(report, {
+      success: false,
+      providerRequestPerformed: true,
+      generationCompleted: true,
+      usage: { inputTokens: null, outputTokens: null, totalTokens: null },
+      error: { code: 'OUTPUT_EXISTS' },
+    });
+    assert.ok(Number.isFinite(report.processingTimeMs));
+    assert.ok(report.processingTimeMs >= 0);
+    assert.equal(
+      await readFile(join(context.cwd, 'hello-world.wav'), 'utf8'),
+      'Concurrent file contents.',
+    );
+    assert.ok(!result.stdout.includes('test-entry-api-key'));
+    assert.ok(!result.stdout.includes('"buffer"'));
   });
 
   it('should generate with simulated HTTP, persist real WAV bytes and omit sensitive data', async (t) => {
@@ -174,6 +243,8 @@ describe('CLI entry point', () => {
     assert.partialDeepStrictEqual(JSON.parse(result.stdout), {
       success: true,
       dryRun: false,
+      providerRequestPerformed: true,
+      generationCompleted: true,
       output: 'hello-world.wav',
       audio: { size: 46 },
       usage: { inputTokens: null, outputTokens: null, totalTokens: null },
