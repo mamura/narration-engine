@@ -29,8 +29,8 @@ export function buildSpeechRequest(options: GeminiSpeechOptions) {
     throw new Error('Gemini voice is required.');
   }
 
-  if (!Number.isFinite(temperature)) {
-    throw new Error('Temperature must be a finite number.');
+  if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
+    throw new Error('Temperature must be a finite number between 0 and 2.');
   }
 
   const prompt = instructions?.trim()

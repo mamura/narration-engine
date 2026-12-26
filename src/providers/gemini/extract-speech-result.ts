@@ -1,5 +1,7 @@
 import type { GenerateContentResponse } from '@google/genai';
 
+import { readWavInfo } from '../../audio/read-wav-info.ts';
+
 type SpeechResponse = Pick<
   GenerateContentResponse,
   'candidates' | 'usageMetadata' | 'modelVersion'
@@ -34,16 +36,17 @@ export function extractSpeechResult(response: SpeechResponse) {
     throw new Error('Expected audio/wav.');
   }
 
+  if (/[^A-Za-z0-9+/=]/.test(file.data)) {
+    throw new Error('Invalid Base64 audio data.');
+  }
+
   const buffer = Buffer.from(file.data, 'base64');
 
-  if (
-    buffer.length < 44 ||
-    buffer.toString('latin1', 0, 4) !== 'RIFF' ||
-    buffer.toString('latin1', 8, 12) !== 'WAVE' ||
-    buffer.readUInt32LE(4) + 8 !== buffer.length
-  ) {
-    throw new Error('Invalid WAV header or size.');
+  if (buffer.toString('base64') !== file.data) {
+    throw new Error('Invalid Base64 audio data.');
   }
+
+  const info = readWavInfo(buffer);
 
   const usage = response.usageMetadata;
 
@@ -52,6 +55,7 @@ export function extractSpeechResult(response: SpeechResponse) {
       buffer,
       mimeType: 'audio/wav',
       size: buffer.length,
+      info,
     },
     usage: {
       inputTokens: usage?.promptTokenCount ?? null,

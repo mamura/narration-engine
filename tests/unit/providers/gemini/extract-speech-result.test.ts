@@ -4,8 +4,9 @@ import { describe, it } from 'node:test';
 import { FinishReason } from '@google/genai';
 
 import { extractSpeechResult } from '../../../../src/providers/gemini/extract-speech-result.ts';
+import { createWavFixture } from '../../../fixtures/audio/wav.ts';
 
-const wavBase64 = 'UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==';
+const wavBase64 = createWavFixture().toString('base64');
 
 function createResponse(data: string = wavBase64, mimeType: string = 'audio/wav') {
   return {
@@ -43,6 +44,35 @@ describe('extractSpeechResult', () => {
 
     assert.deepEqual(result.audio.buffer, Buffer.from(wavBase64, 'base64'));
   });
+
+  const invalidBase64 = [
+    ['a leading invalid character', `!${wavBase64}`],
+    ['whitespace', `${wavBase64}\n`],
+    ['excess padding', `${wavBase64}=`],
+    ['missing padding', wavBase64.slice(0, -1)],
+    ['misplaced padding', `=${wavBase64.slice(1)}`],
+    ['an invalid length', 'A'],
+    ['nonzero padding bits', `${wavBase64.slice(0, -3)}B==`],
+  ];
+
+  for (const [name, data] of invalidBase64) {
+    it(`should reject Base64 with ${name}`, () => {
+      assert.throws(() => extractSpeechResult(createResponse(data)), /Invalid Base64 audio data/);
+    });
+  }
+
+  for (const frames of [1, 2, 3]) {
+    it(`should preserve all WAV bytes with ${frames} frames`, () => {
+      const wav = createWavFixture({ frames });
+      for (let offset = 44; offset < wav.length; offset++) {
+        wav[offset] = offset;
+      }
+
+      const result = extractSpeechResult(createResponse(wav.toString('base64')));
+
+      assert.deepEqual(result.audio.buffer, wav);
+    });
+  }
 
   it('should extract token usage', () => {
     const result = extractSpeechResult(createResponse());
@@ -224,6 +254,29 @@ describe('extractSpeechResult', () => {
     assert.throws(
       () => extractSpeechResult(createResponse(buffer.toString('base64'))),
       /Invalid WAV header or size/,
+    );
+  });
+
+  it('should include WAV properties in the extracted audio', () => {
+    const result = extractSpeechResult(createResponse());
+
+    assert.deepEqual(result.audio.info, {
+      channels: 1,
+      sampleRate: 24000,
+      bitsPerSample: 16,
+      dataSize: 2,
+      durationSeconds: 1 / 24000,
+    });
+  });
+
+  it('should reject WAV files with inconsistent PCM parameters', () => {
+    const wav = createWavFixture();
+
+    wav.writeUInt32LE(0, 28);
+
+    assert.throws(
+      () => extractSpeechResult(createResponse(wav.toString('base64'))),
+      /Inconsistent PCM parameters/,
     );
   });
 });

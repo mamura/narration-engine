@@ -88,10 +88,16 @@ describe('buildSpeechRequest', () => {
     );
   });
 
-  it('should reject an invalid temperature', () => {
-    assert.throws(
-      () => buildSpeechRequest({ text: 'Hello!', temperature: NaN }),
-      /Temperature must be a finite number/,
-    );
+  it('should accept the maximum temperature', () => {
+    assert.equal(buildSpeechRequest({ text: 'Hello!', temperature: 2 }).config.temperature, 2);
   });
+
+  for (const temperature of [-0.1, 2.1, NaN, Infinity, -Infinity]) {
+    it(`should reject temperature ${temperature}`, () => {
+      assert.throws(
+        () => buildSpeechRequest({ text: 'Hello!', temperature }),
+        /Temperature must be a finite number between 0 and 2/,
+      );
+    });
+  }
 });

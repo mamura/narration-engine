@@ -5,11 +5,13 @@ import { ApiError, FinishReason, GenerateContentResponse, Modality } from '@goog
 
 import type { GenerateContentParameters } from '@google/genai';
 
+import { createGeminiClient } from '../../../src/providers/gemini/client.ts';
 import { extractSpeechResult } from '../../../src/providers/gemini/extract-speech-result.ts';
 import { GeminiError } from '../../../src/providers/gemini/gemini-error.ts';
 import { generateSpeech } from '../../../src/providers/gemini/generate-speech.ts';
+import { createWavFixture } from '../../fixtures/audio/wav.ts';
 
-const wavBase64 = 'UklGRiYAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQIAAAAAAA==';
+const wavBase64 = createWavFixture().toString('base64');
 
 function createResponse(): GenerateContentResponse {
   const response = new GenerateContentResponse();
@@ -42,6 +44,52 @@ function createResponse(): GenerateContentResponse {
 }
 
 describe('Gemini speech integration', () => {
+  it('should make exactly one HTTP attempt on a transient 503 response', async (t) => {
+    const transport = t.mock.method(
+      globalThis,
+      'fetch',
+      async () =>
+        new Response(
+          JSON.stringify({
+            error: { code: 503, message: 'Service unavailable.', status: 'UNAVAILABLE' },
+          }),
+          {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
+    );
+    t.after(() => transport.mock.restore());
+
+    const client = createGeminiClient('test-api-key');
+
+    await assert.rejects(
+      generateSpeech(client.models, { text: 'Olá, mundo!' }),
+      (error: unknown) => {
+        assert.ok(error instanceof GeminiError);
+        assert.equal(error.status, 503);
+        return true;
+      },
+    );
+
+    assert.equal(transport.mock.callCount(), 1);
+  });
+
+  for (const temperature of [-0.1, 2.1, NaN, Infinity, -Infinity]) {
+    it(`should reject temperature ${temperature} before calling the provider`, async () => {
+      const models = {
+        generateContent: mock.fn(async () => createResponse()),
+      };
+
+      await assert.rejects(
+        generateSpeech(models, { text: 'Olá, mundo!', temperature }),
+        /Temperature must be a finite number between 0 and 2/,
+      );
+
+      assert.equal(models.generateContent.mock.callCount(), 0);
+    });
+  }
+
   it('should generate and extract a narration successfully', async () => {
     const models = {
       generateContent: mock.fn(async (_request: GenerateContentParameters) => createResponse()),
