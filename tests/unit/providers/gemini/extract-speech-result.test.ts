@@ -163,4 +163,67 @@ describe('extractSpeechResult', () => {
       /Multiple inline files/,
     );
   });
+
+  it('should handle a missing finish reason', () => {
+    assert.throws(
+      () =>
+        extractSpeechResult({
+          candidates: [{}],
+        }),
+      /Incomplete generation: UNKNOWN/,
+    );
+  });
+
+  it('should reject a response without content', () => {
+    assert.throws(
+      () =>
+        extractSpeechResult({
+          candidates: [
+            {
+              finishReason: FinishReason.STOP,
+            },
+          ],
+        }),
+      /Missing audio data/,
+    );
+  });
+
+  it('should extract audio when preceded by a text part', () => {
+    const result = extractSpeechResult({
+      candidates: [
+        {
+          finishReason: FinishReason.STOP,
+          content: {
+            parts: [
+              {
+                text: 'Additional information.',
+              },
+              {
+                inlineData: {
+                  mimeType: 'audio/wav',
+                  data: wavBase64,
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    assert.equal(result.audio.mimeType, 'audio/wav');
+    assert.equal(result.audio.size, 46);
+
+    assert.deepEqual(result.audio.buffer, Buffer.from(wavBase64, 'base64'));
+  });
+
+  it('should reject a RIFF container with an invalid WAVE signature', () => {
+    const buffer = Buffer.from(wavBase64, 'base64');
+
+    buffer.write('AVI ', 8, 'ascii');
+
+    assert.throws(
+      () => extractSpeechResult(createResponse(buffer.toString('base64'))),
+      /Invalid WAV header or size/,
+    );
+  });
 });
