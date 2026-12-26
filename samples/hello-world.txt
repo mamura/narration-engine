@@ -1,0 +1,11 @@
+Você já parou para pensar em como uma inteligência artificial consegue transformar um simples texto em uma voz tão parecida com a de uma pessoa?
+
+Parece simples, né?
+
+Mas, por trás de cada palavra, existem decisões sobre ritmo, entonação, intensidade e até mesmo a duração de uma pausa.
+
+E é justamente isso que estamos explorando neste projeto.
+
+Utilizando TypeScript, Node.js e a API do Google Gemini, estamos construindo nosso próprio motor de geração de narrações.
+
+Esse é o primeiro experimento do Narration Engine.

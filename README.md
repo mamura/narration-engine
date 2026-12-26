@@ -45,13 +45,13 @@ of supporting additional languages in the future.
 
 ## Providers
 
-| Provider | Status |
-|---|---|
-| Google Gemini TTS | Initial experimentation |
-| ElevenLabs | Under consideration |
-| Azure AI Speech | Under consideration |
-| Google Cloud Text-to-Speech | Under consideration |
-| Amazon Polly | Under consideration |
+| Provider                    | Status                  |
+| --------------------------- | ----------------------- |
+| Google Gemini TTS           | Initial experimentation |
+| ElevenLabs                  | Under consideration     |
+| Azure AI Speech             | Under consideration     |
+| Google Cloud Text-to-Speech | Under consideration     |
+| Amazon Polly                | Under consideration     |
 
 ## Roadmap
 

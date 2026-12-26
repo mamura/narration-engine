@@ -1,0 +1,49 @@
+# Dependencies
+node_modules/
+
+# Build artifacts
+dist/
+build/
+*.tsbuildinfo
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Credentials
+/credentials/
+*.pem
+*.key
+
+# Generated narration and metadata
+/output/
+
+# Private scripts and experiments
+/playground/
+
+# Test coverage
+coverage/
+.nyc_output/
+
+# Logs
+logs/
+*.log
+
+# Cache
+.cache/
+.eslintcache
+.prettier-cache
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Editors
+.idea/
+.vscode/
+
+# Operating system
+.DS_Store
+Thumbs.db

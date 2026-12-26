@@ -1,0 +1,5 @@
+# Dependency lock files
+package-lock.json
+
+# Narration samples
+samples/

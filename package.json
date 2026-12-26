@@ -1,0 +1,50 @@
+{
+  "name": "narration-engine",
+  "version": "0.1.0",
+  "description": "A provider-agnostic text-to-speech engine built with TypeScript and Node.js for expressive, natural-sounding narration.",
+  "private": true,
+  "type": "module",
+  "author": "Marcio Mota <https://mamura.dev>",
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mamura/narration-engine.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mamura/narration-engine/issues"
+  },
+  "homepage": "https://github.com/mamura/narration-engine#readme",
+  "keywords": [
+    "typescript",
+    "nodejs",
+    "tts",
+    "text-to-speech",
+    "speech-synthesis",
+    "narration",
+    "gemini",
+    "audio",
+    "cli"
+  ],
+  "engines": {
+    "node": ">=26.0.0",
+    "npm": ">=11.0.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "node --test \"tests/**/*.test.ts\"",
+    "test:watch": "node --test --watch \"tests/**/*.test.ts\"",
+    "check": "npm run format:check && npm run typecheck && npm run lint && npm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "eslint": "^10.17.0",
+    "prettier": "3.10.3",
+    "typescript": "~6.0.0",
+    "typescript-eslint": "^8.77.0"
+  }
+}
