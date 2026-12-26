@@ -1,44 +1,19 @@
 import { Modality, type GenerateContentParameters } from '@google/genai';
 
-export interface GeminiSpeechOptions {
-  text: string;
-  model?: string;
-  voice?: string;
-  temperature?: number;
-  instructions?: string;
-}
+import { resolveSpeechOptions } from './resolve-speech-options.ts';
+import type { GeminiSpeechOptions } from './resolve-speech-options.ts';
+
+export type { GeminiSpeechOptions } from './resolve-speech-options.ts';
 
 export function buildSpeechRequest(options: GeminiSpeechOptions) {
-  const {
-    text,
-    model = 'gemini-3.8-flash-tts',
-    voice = 'Alnilam',
-    temperature = 1,
-    instructions,
-  } = options;
+  const { text, model, voice, temperature, instructions } = resolveSpeechOptions(options);
 
-  if (!text.trim()) {
-    throw new Error('Narration text is required.');
-  }
-
-  if (!model.trim()) {
-    throw new Error('Gemini model is required.');
-  }
-
-  if (!voice.trim()) {
-    throw new Error('Gemini voice is required.');
-  }
-
-  if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
-    throw new Error('Temperature must be a finite number between 0 and 2.');
-  }
-
-  const prompt = instructions?.trim()
-    ? `## Style Instructions:\n${instructions.trim()}\n\n## Transcript:\n${text.trim()}`
-    : `## Transcript:\n${text.trim()}`;
+  const prompt = instructions
+    ? `## Style Instructions:\n${instructions}\n\n## Transcript:\n${text}`
+    : `## Transcript:\n${text}`;
 
   return {
-    model: model.trim(),
+    model,
     contents: [
       {
         role: 'user',
@@ -55,7 +30,7 @@ export function buildSpeechRequest(options: GeminiSpeechOptions) {
       speechConfig: {
         voiceConfig: {
           prebuiltVoiceConfig: {
-            voiceName: voice.trim(),
+            voiceName: voice,
           },
         },
       },
