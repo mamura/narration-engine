@@ -20,7 +20,96 @@ async function setup(t: TestContext) {
   return { directory, home, config, repository, external };
 }
 
+function mockHomedir(t: TestContext, value: string) {
+  const home = t.mock.method(os, 'homedir', () => value);
+  syncBuiltinESMExports();
+  t.after(() => {
+    home.mock.restore();
+    syncBuiltinESMExports();
+  });
+  return home;
+}
+
 describe('readCredential', () => {
+  for (const homeValue of ['', 'relative-home', undefined]) {
+    it(`should use an absolute OS home when HOME is ${JSON.stringify(homeValue)}`, async (t) => {
+      const context = await setup(t);
+      await writeFile(join(context.config, '.env'), 'GEMINI_API_KEY=fake-os-home-key\n');
+      const home = mockHomedir(t, context.home);
+
+      assert.equal(
+        await readCredential({ HOME: homeValue }, context.external, context.repository),
+        'fake-os-home-key',
+      );
+      assert.equal(home.mock.callCount(), 1);
+    });
+  }
+
+  it('should prefer an absolute environment HOME without consulting the OS home', async (t) => {
+    const context = await setup(t);
+    await writeFile(join(context.config, '.env'), 'GEMINI_API_KEY=fake-home-key\n');
+    const home = mockHomedir(t, 'invalid-os-home');
+
+    assert.equal(
+      await readCredential({ HOME: context.home }, context.external, context.repository),
+      'fake-home-key',
+    );
+    assert.equal(home.mock.callCount(), 0);
+  });
+
+  for (const homeValue of ['', 'relative-home', undefined]) {
+    for (const osHome of ['', 'relative-os-home']) {
+      it(`should ignore working-directory configuration with HOME=${JSON.stringify(homeValue)} and OS home=${JSON.stringify(osHome)}`, async (t) => {
+        const context = await setup(t);
+        mockHomedir(t, osHome);
+        for (const candidate of ['', 'relative-home', 'relative-os-home']) {
+          const config = join(context.external, candidate, '.config/narration-engine');
+          await mkdir(config, { recursive: true });
+          await writeFile(join(config, '.env'), 'GEMINI_API_KEY=fake-working-directory-key\n');
+        }
+        const originalDirectory = process.cwd();
+        try {
+          process.chdir(context.external);
+          await assert.rejects(
+            readCredential({ HOME: homeValue }, context.external, context.repository),
+            { code: 'MISSING_CREDENTIAL', exitCode: 1 },
+          );
+        } finally {
+          process.chdir(originalDirectory);
+        }
+      });
+    }
+  }
+
+  it('should retain the authorized repository fallback when neither HOME source is absolute', async (t) => {
+    const context = await setup(t);
+    mockHomedir(t, 'relative-os-home');
+    await writeFile(join(context.repository, '.env'), 'GEMINI_API_KEY=fake-repository-key\n');
+
+    assert.equal(
+      await readCredential({ HOME: '' }, context.repository, context.repository),
+      'fake-repository-key',
+    );
+  });
+
+  it('should prefer absolute XDG configuration without consulting an invalid HOME', async (t) => {
+    const context = await setup(t);
+    const xdg = join(context.directory, 'xdg');
+    await mkdir(join(xdg, 'narration-engine'), { recursive: true });
+    await writeFile(join(xdg, 'narration-engine/.env'), 'GEMINI_API_KEY=fake-xdg-key\n');
+    const home = mockHomedir(t, 'relative-os-home');
+
+    assert.equal(
+      await readCredential(
+        { HOME: 'relative-home', XDG_CONFIG_HOME: xdg },
+        context.external,
+        context.repository,
+      ),
+      'fake-xdg-key',
+    );
+    assert.equal(home.mock.callCount(), 0);
+  });
+
   it('should prefer an environment key without reading credential files', async (t) => {
     const context = await setup(t);
     await mkdir(join(context.config, '.env'));

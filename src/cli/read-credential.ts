@@ -27,11 +27,21 @@ export async function readCredential(
   }
 
   const xdg = environment.XDG_CONFIG_HOME;
-  const configDirectory =
-    xdg && isAbsolute(xdg) ? xdg : resolve(environment.HOME ?? homedir(), '.config');
-  const userKey = await readCredentialFile(resolve(configDirectory, 'narration-engine/.env'));
-  if (userKey) {
-    return userKey;
+  let configDirectory: string | undefined;
+  if (xdg && isAbsolute(xdg)) {
+    configDirectory = xdg;
+  } else {
+    const environmentHome = environment.HOME;
+    const home = environmentHome && isAbsolute(environmentHome) ? environmentHome : homedir();
+    if (isAbsolute(home)) {
+      configDirectory = resolve(home, '.config');
+    }
+  }
+  if (configDirectory !== undefined) {
+    const userKey = await readCredentialFile(resolve(configDirectory, 'narration-engine/.env'));
+    if (userKey) {
+      return userKey;
+    }
   }
 
   if (resolve(cwd) === resolve(repositoryRoot)) {
