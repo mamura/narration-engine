@@ -29,6 +29,9 @@
     "node": ">=26.0.0",
     "npm": ">=11.0.0"
   },
+  "bin": {
+    "narration-engine": "./src/cli/main.ts"
+  },
   "scripts": {
     "narrate": "node src/cli/main.ts",
     "typecheck": "tsc --noEmit",

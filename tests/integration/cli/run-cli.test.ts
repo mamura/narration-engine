@@ -40,6 +40,10 @@ async function setup(t: TestContext, input = 'script.txt') {
   const cwd = await mkdtemp(join(tmpdir(), 'narration-engine-cli-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   await writeFile(join(cwd, input), transcript);
+  const configurationRoot = await mkdtemp(join(tmpdir(), 'narration-engine-cli-config-'));
+  t.after(() => rm(configurationRoot, { recursive: true, force: true }));
+  const configDirectory = join(configurationRoot, 'narration-engine');
+  await mkdir(configDirectory, { recursive: true });
   const transport = t.mock.method(globalThis, 'fetch', async () => {
     throw new Error('Unexpected HTTP request.');
   });
@@ -48,7 +52,13 @@ async function setup(t: TestContext, input = 'script.txt') {
     cwd,
     input,
     transport,
-    run: (args: string[], env: NodeJS.ProcessEnv = {}) => runCli(args, env, cwd),
+    configDirectory,
+    run: (args: string[], env: NodeJS.ProcessEnv = {}) =>
+      runCli(
+        args,
+        { HOME: join(cwd, 'isolated-home'), XDG_CONFIG_HOME: configurationRoot, ...env },
+        cwd,
+      ),
     respond(payload: unknown = providerResponse(), status = 200) {
       transport.mock.mockImplementation(
         async () =>
@@ -471,7 +481,7 @@ describe('runCli', () => {
 
   it('should report a missing credential in a synthetic environment file', async (t) => {
     const context = await setup(t);
-    await writeFile(join(context.cwd, '.env'), 'UNRELATED=value\n');
+    await writeFile(join(context.configDirectory, '.env'), 'UNRELATED=value\n');
     const outcome = await context.run([context.input, '--json']);
     assert.partialDeepStrictEqual(JSON.parse(outcome.stdout), {
       error: { code: 'MISSING_CREDENTIAL' },
@@ -480,7 +490,7 @@ describe('runCli', () => {
 
   it('should report an unreadable optional environment file safely', async (t) => {
     const context = await setup(t);
-    await mkdir(join(context.cwd, '.env'));
+    await mkdir(join(context.configDirectory, '.env'));
     const outcome = await context.run([context.input, '--json']);
     assert.equal(outcome.exitCode, 1);
     assert.partialDeepStrictEqual(JSON.parse(outcome.stdout), {
@@ -491,7 +501,7 @@ describe('runCli', () => {
   it('should load only a synthetic environment file without mutating the provided environment', async (t) => {
     const context = await setup(t);
     context.respond();
-    await writeFile(join(context.cwd, '.env'), `GEMINI_API_KEY=${fakeKey}\n`);
+    await writeFile(join(context.configDirectory, '.env'), `GEMINI_API_KEY=${fakeKey}\n`);
     const environment = {};
     const outcome = await context.run([context.input, '--json'], environment);
     assert.equal(outcome.exitCode, 0);

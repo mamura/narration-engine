@@ -63,6 +63,8 @@ async function setup(t: TestContext, simulateGeneration = false) {
               cwd,
               // Inherit coverage instrumentation only; never inherit ambient credentials.
               env: {
+                HOME: join(cwd, 'isolated-home'),
+                XDG_CONFIG_HOME: join(cwd, 'isolated-config'),
                 ...environment,
                 ...(process.env.NODE_V8_COVERAGE === undefined
                   ? {}
@@ -101,7 +103,7 @@ describe('CLI entry point', () => {
     const result = await context.execute(['--help']);
     assert.equal(result.status, 0);
     assert.equal(result.stderr, '');
-    assert.match(result.stdout, /Usage: npm run narrate -- <input>/);
+    assert.match(result.stdout, /Usage: narration-engine <input>/);
     assert.match(result.stdout, /--dry-run/);
     assert.match(result.stdout, /Examples:/);
     assert.match(result.stdout, /\.txt or \.md/);

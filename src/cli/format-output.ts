@@ -1,6 +1,7 @@
 import type { NarrationResult } from '../index.ts';
 
-export const helpText = `Usage: npm run narrate -- <input> [options]
+export const helpText = `Usage: narration-engine <input> [options]
+       npm run narrate -- <input> [options]
 
 Generate WAV narration from a UTF-8 .txt or .md script (case-insensitive extensions).
 Both the input path and its resolved target must use an accepted extension.
@@ -16,10 +17,16 @@ Options:
   --help, -h                  Show this help
   --version                   Show the package version
 
-Credentials: GEMINI_API_KEY, optionally loaded from .env in the current directory.
-Existing environment credentials take precedence. Never pass keys as arguments.
+Credentials (in order): GEMINI_API_KEY, user configuration, repository-root .env.
+User configuration: $XDG_CONFIG_HOME/narration-engine/.env when XDG_CONFIG_HOME
+is absolute; otherwise ~/.config/narration-engine/.env.
+The repository .env is used only when running from the repository root.
+Other working-directory .env files and parent directories are never searched.
+Never pass keys as arguments. Help, version and dry-run need no credentials.
 
 Examples:
+  narration-engine script.txt --dry-run --json
+  narration-engine script.md --output audio.wav --voice Fola
   npm run narrate -- samples/hello-world.txt
   npm run narrate -- samples/hello-world.txt -o output/audio.wav -v Fola
   npm run narrate -- samples/hello-world.txt --dry-run

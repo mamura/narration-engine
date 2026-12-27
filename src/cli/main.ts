@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 import { runCli } from './run-cli.ts';
 
 const result = await runCli(process.argv.slice(2));

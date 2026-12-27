@@ -1,7 +1,6 @@
 import { isUtf8 } from 'node:buffer';
 import { lstat, readFile, realpath, stat } from 'node:fs/promises';
 import { extname, resolve } from 'node:path';
-import { parseEnv } from 'node:util';
 
 import { narrate, saveAudio } from '../index.ts';
 import type { NarrationResult } from '../index.ts';
@@ -11,6 +10,7 @@ import { CliError, hasErrorCode } from './cli-error.ts';
 import { formatReport, helpText } from './format-output.ts';
 import type { ExecutionReport } from './format-output.ts';
 import { parseArguments } from './parse-arguments.ts';
+import { readCredential } from './read-credential.ts';
 
 interface CliOutcome {
   stdout: string;
@@ -66,23 +66,6 @@ async function checkDestination(filePath: string): Promise<void> {
     throw new CliError('OUTPUT_CHECK_FAILED', 'Unable to inspect the output path.', 1);
   }
   throw new CliError('OUTPUT_EXISTS', 'Output already exists. Choose another destination.', 1);
-}
-
-async function readCredential(environment: NodeJS.ProcessEnv, cwd: string): Promise<string> {
-  let apiKey = environment.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    try {
-      apiKey = parseEnv(await readFile(resolve(cwd, '.env'), 'utf8')).GEMINI_API_KEY?.trim();
-    } catch (error) {
-      if (!hasErrorCode(error, 'ENOENT')) {
-        throw new CliError('ENV_LOAD_FAILED', 'Unable to load the optional environment file.', 1);
-      }
-    }
-  }
-  if (!apiKey) {
-    throw new CliError('MISSING_CREDENTIAL', 'GEMINI_API_KEY is required for generation.', 1);
-  }
-  return apiKey;
 }
 
 export async function runCli(
